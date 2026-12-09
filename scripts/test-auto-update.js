@@ -1,6 +1,9 @@
 /* eslint-disable no-console */
 const assert = require('assert');
 const { EventEmitter } = require('events');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const autoUpdate = require('../auto-update');
 
 const rejections = [];
@@ -50,8 +53,8 @@ const run = async (name, test) => {
     failures.push(`${name}: ${error.message}`);
   }
 };
-const start = async (updater, report, warnDiskFull) => {
-  const timer = autoUpdate(updater, report, warnDiskFull);
+const start = async (updater, report, warnDiskFull, executable) => {
+  const timer = autoUpdate(updater, report, warnDiskFull, executable);
   await settle();
   clearInterval(timer);
   return timer;
@@ -127,6 +130,59 @@ const start = async (updater, report, warnDiskFull) => {
     const others = [withCode(8, 'NSPOSIXErrorDomain'), withCode(7, 'SQRLUpdaterErrorDomain')];
     others.forEach((error) => nativeUpdater.emit('error', error));
     assert.deepStrictEqual(report.calls, others.map((error) => [error]));
+  });
+
+  await run('launched copy gone: not reported', async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-update-'));
+    const executable = path.join(folder, 'Studio');
+    const noSignature = () => new Error('Could not get code signature for running application');
+    // Reports what the error produced on each path it reaches the module by.
+    const reported = async (change, error = noSignature) => {
+      const nativeUpdater = new EventEmitter();
+      const report = spy();
+      let fail;
+      const downloadPromise = new Promise((resolve, reject) => { fail = reject; });
+      await start(fakeUpdater({
+        nativeUpdater,
+        check: () => Promise.resolve({ downloadPromise }),
+      }), report, undefined, executable);
+      change();
+      nativeUpdater.emit('error', error(), error().message);
+      fail(error());
+      await settle();
+      return report.calls.length;
+    };
+    try {
+      fs.writeFileSync(executable, 'launched');
+      assert.strictEqual(await reported(() => {}), 2, 'intact: reported');
+      assert.strictEqual(await reported(() => {
+        // An installer swaps the new copy in: another file under the same path.
+        fs.writeFileSync(`${executable}.new`, 'update');
+        fs.renameSync(`${executable}.new`, executable);
+      }), 0, 'replaced: silent');
+      assert.strictEqual(await reported(() => fs.unlinkSync(executable)), 0, 'deleted: silent');
+      assert.strictEqual(
+        await reported(() => fs.writeFileSync(executable, 'late')),
+        2,
+        'unknown at launch: reported',
+      );
+      assert.strictEqual(
+        await reported(() => fs.unlinkSync(executable), () => new Error('other failure')),
+        2,
+        'another error: reported',
+      );
+      if (process.platform !== 'win32' && process.getuid() !== 0) {
+        fs.writeFileSync(executable, 'launched');
+        // The file can no longer be looked at: nothing is confirmed.
+        try {
+          assert.strictEqual(await reported(() => fs.chmodSync(folder, 0)), 2, 'unreadable: reported');
+        } finally {
+          fs.chmodSync(folder, 0o700);
+        }
+      }
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   await run('full disk: warned once per launch', async () => {
