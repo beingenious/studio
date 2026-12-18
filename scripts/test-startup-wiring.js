@@ -40,7 +40,7 @@ const start = ({
     dialog: {},
     nativeTheme: {},
     BrowserWindow: { getFocusedWindow: () => null },
-    powerMonitor: { on() {} },
+    powerMonitor: new EventEmitter(),
     session: { defaultSession: { cookies: { on() {} } } },
     Menu: { getApplicationMenu: () => null, setApplicationMenu: () => order.push('menu') },
     screen: {
@@ -75,7 +75,8 @@ const start = ({
     './menu': () => ({ getMenuItemById() {} }),
     './home-recovery-log': () => () => {},
   };
-  vm.runInNewContext(source, {
+  const context = {
+    URL,
     require(name) {
       if (name in stubs) return stubs[name];
       if (name.startsWith('lodash/') || ['path', 'util', 'child_process'].includes(name)) {
@@ -87,7 +88,8 @@ const start = ({
     process: { platform: 'darwin', versions: {}, argv: [] },
     __dirname: path.join(__dirname, '..'),
     setInterval() {},
-  });
+  };
+  vm.runInNewContext(`${source}\nthis.views = publicationsBrowserView;`, context);
   // On macOS a launch by link delivers open-url before ready.
   if (deepLink) app.emit('open-url', { preventDefault() {} }, 'pandastudio://pandasuite.com/link');
   return new Promise((resolve) => setImmediate(() => {
@@ -95,7 +97,7 @@ const start = ({
     update.beforeReady = update.warnings.length;
     ready();
     setImmediate(() => resolve({
-      order, moveArgs, update, electron,
+      order, moveArgs, update, electron, views: context.views,
     }));
   }));
 };
@@ -115,6 +117,35 @@ const check = async (name, test) => {
 
 async function run() {
   process.on('unhandledRejection', onRejection);
+  await check('resume reaches only live project pages at the trusted origin', async () => {
+    const { electron, views } = await start();
+    const sent = [];
+    const view = (url, dead = false) => ({
+      webContents: {
+        isDestroyed: () => dead,
+        getURL: () => url,
+        send: (channel, time) => sent.push({ url, channel, time }),
+      },
+    });
+    const base = 'https://pandasuite.com';
+    const project = `${base}/authoring/a`;
+    const dashboard = `${base}/dashboard/authoring/b`;
+    views.dead = view(project, true);
+    views.invalid = view('');
+    views.home = view(`${base}/dashboard/`);
+    views[project] = view('https://pandasuite.com.example.org/authoring/a');
+    views.other = view(`${base}/authoring-copy/a`);
+    views.gone = view(project);
+    views.gone.webContents.send = () => { throw new Error('closed'); };
+    views.first = view(project);
+    views.second = view(dashboard);
+    const before = Date.now();
+    electron.powerMonitor.emit('resume');
+    assert.deepStrictEqual(sent.map((item) => item.url), [project, dashboard]);
+    assert(sent.every(({ channel }) => channel === 'studio:resume'));
+    assert(sent[0].time >= before && sent[0].time <= Date.now());
+    assert.strictEqual(sent[0].time, sent[1].time);
+  });
   await check('second instance stops before startup', async () => {
     const { order } = await start({ lock: false });
     assert.deepStrictEqual(order, []);

@@ -951,7 +951,23 @@ const createMenu = () => {
   })) return;
   logHome('startup');
   powerMonitor.on('suspend', () => logHome('suspend'));
-  powerMonitor.on('resume', () => logHome('resume'));
+  powerMonitor.on('resume', () => {
+    const resumedAt = Date.now();
+    logHome('resume');
+    each(publicationsBrowserView, (view) => {
+      try {
+        const contents = view.webContents;
+        if (!contents || contents.isDestroyed()) return;
+        // A tab may have navigated since it was registered.
+        const { origin, pathname } = new URL(contents.getURL());
+        if (origin === `https://${PANDASUITE_HOST}` && /^\/(dashboard\/)?authoring(\/|$)/.test(pathname)) {
+          contents.send('studio:resume', resumedAt);
+        }
+      } catch (error) {
+        // A loading or closing view must not prevent delivery to other projects.
+      }
+    });
+  });
 
   // https://github.com/electron/electron/issues/9995
   const { cookies } = session.defaultSession;

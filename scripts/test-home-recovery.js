@@ -48,7 +48,7 @@ async function run() {
   const sent = [];
   const pageWindow = { addEventListener: (name, listener) => { callbacks[name] = listener; } };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../preload.js'), 'utf8'), {
-    require: () => ({ ipcRenderer: { send: (...args) => sent.push(args) } }),
+    require: () => ({ ipcRenderer: { on() {}, send: (...args) => sent.push(args) } }),
     process: { once: (name, callback) => callback() },
     window: pageWindow,
   });
