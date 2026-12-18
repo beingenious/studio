@@ -151,14 +151,20 @@ shellContents.getURL = () => 'https://pandasuite.com/authoring/project';
 ipcMain.emit('updateNativeTheme', { sender: shellContents }, { theme: 'dark' });
 assert.strictEqual(nativeTheme.themeSource, 'system', 'only the tabs route controls native appearance');
 const preloadWindow = {};
+const renderer = new EventEmitter();
 const sent = [];
 let onMessage;
 preloadWindow.addEventListener = (name, callback) => { onMessage = callback; };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../preload.js'), 'utf8'), {
-  require: () => ({ ipcRenderer: { send: (...args) => sent.push(args) } }),
+  require: () => ({ ipcRenderer: Object.assign(renderer, { send: (...args) => sent.push(args) }) }),
   process: { once: (name, callback) => callback() },
   window: preloadWindow,
 });
+assert.strictEqual(preloadWindow.studioLastResumeAt, undefined);
+renderer.emit('studio:resume', {}, 100);
+renderer.emit('studio:resume', {}, 200);
+assert.strictEqual(preloadWindow.studioLastResumeAt, 200);
+assert.strictEqual(Reflect.set(preloadWindow, 'studioLastResumeAt', 300), false);
 const message = { type: 'updateNativeTheme', data: { theme: 'dark' } };
 onMessage({ source: {}, data: message });
 assert.strictEqual(sent.length, 0, 'iframe cannot send native appearance');

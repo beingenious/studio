@@ -1,6 +1,11 @@
 const { ipcRenderer } = require('electron');
 
 process.once('loaded', () => {
+  let lastResumeAt;
+  ipcRenderer.on('studio:resume', (event, time) => { lastResumeAt = time; });
+  Object.defineProperty(window, 'studioLastResumeAt', {
+    get: () => lastResumeAt,
+  });
   Object.defineProperty(window, 'studioNativeWindowFrame', {
     value: process.platform === 'win32',
   });

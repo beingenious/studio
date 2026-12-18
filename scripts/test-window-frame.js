@@ -14,7 +14,7 @@ const captureWindowOptions = require('./capture-window-options');
     const options = await captureWindowOptions(platform);
     const window = { addEventListener() {} };
     vm.runInNewContext(preload, {
-      require: () => ({ ipcRenderer: { send() {} } }),
+      require: () => ({ ipcRenderer: { on() {}, send() {} } }),
       process: { platform, once: (event, callback) => callback() },
       window,
     });
